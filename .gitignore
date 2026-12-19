@@ -1,0 +1,26 @@
+# Track source, method documentation and synthetic test code only.
+*
+!*/
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/LICENSE
+!/workflow.py
+!/identity/README.md
+!/identity/*.py
+!/identity/panels.tsv
+!/preprocess/README.md
+!/preprocess/*.py
+!/preprocess/*.R
+!/reference/README.md
+!/reference/*.py
+!/reference/*.R
+!/states/README.md
+!/states/*.R
+!/states/*.py
+!/tests/*.py
+!/tests/*.R
+/inputs/
+/work/
+.venv/
+__pycache__/
