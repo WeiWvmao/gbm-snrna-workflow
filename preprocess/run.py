@@ -64,11 +64,11 @@ def run_r(task, directory, destination):
                    env={**os.environ, "TMPDIR": tmp, "TMP": tmp, "TEMP": tmp})
 
 
-def fit_one(row, a, genes, filtered, pre, stage):
+def fit_one(row, a, genes, filtered, pre, stage, originals):
     with tempfile.TemporaryDirectory(dir=stage) as directory:
         base = Path(directory)
         raw, barcodes, features = read_10x(row.raw_h5, row.library)
-        require(genes.gene_id.equals(features.gene_id), "Raw gene order differs")
+        require(originals.equals(features), "Raw/filtered gene IDs, symbols or order differ")
         for name, ids in (("raw.ids", barcodes), ("filtered.ids", filtered),
                           ("genes", genes.gene_id)):
             (base / name).write_text("\n".join(ids) + "\n", encoding="utf-8")
@@ -137,12 +137,16 @@ def run(args, stage):
     samples = manifest(args.manifest)
     genes = tsv(args.genes)[["gene_id", "symbol"]] if args.genes else None
     libraries, filtered = {}, {}
+    originals = None
     work = args.work
     for row in samples.itertuples(index=False):
         print("QC", row.library, flush=True)
         folder = work / "libs" / row.library
         folder.mkdir(parents=True)
         x, ids, features = read_10x(row.filtered_h5, row.library)
+        if originals is None:
+            originals = features.copy()
+        require(features.equals(originals), "Gene IDs, names or order differ across libraries")
         if genes is None:
             genes = features.copy()
             genes["symbol"] = ad.utils.make_index_unique(pd.Index(genes.symbol))
@@ -165,7 +169,7 @@ def run(args, stage):
     save(pre.obs[["cluster"]].rename_axis("cell_id"), work / "preclusters.tsv", index=True)
     for row in samples.itertuples(index=False):
         print("DecontX", row.library, flush=True)
-        fit_one(row, libraries[row.library], genes, filtered[row.library], pre, stage)
+        fit_one(row, libraries[row.library], genes, filtered[row.library], pre, stage, originals)
     del pre
     graph, hvg, loadings = joint_expression(libraries.values(), clean=True)
     save(pd.DataFrame({"symbol": hvg}), work / "hvg_clean.tsv")
@@ -174,6 +178,8 @@ def run(args, stage):
     cells = cells[["library", "donor", "region", "ambient", "native_genes", "native",
                    "cluster", "coarse", "umi", "genes", "mt_pct", "doublet_score"]].copy()
     cells.index.name = "cell_id"
+    # The fine expression labels are local IDs, not biological classes.
+    cells["cluster"] = cells.cluster.astype(int).map(lambda i: f"E{i + 1:03d}")
     cells["umap_1"], cells["umap_2"] = graph.obsm["X_umap"].T
     save(cells, work / "cells.tsv", index=True)
     graph.obs = cells.copy()

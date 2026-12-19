@@ -79,9 +79,16 @@ def joint_expression(libraries, *, clean):
         totals = np.asarray(x.sum(axis=1)).ravel()
         if len(totals) == 0 or min(totals) <= 0:
             raise ValueError("No retained nuclei or zero counts")
-        x.data = np.log1p(x.data * np.repeat(1e4 / totals, np.diff(x.indptr))).astype("f")
-        x.eliminate_zeros()
-        tmp = ad.AnnData(x, var=a.var.copy())
+        if clean:
+            x.data = np.log1p(x.data * np.repeat(1e4 / totals, np.diff(x.indptr))).astype("f")
+            x.eliminate_zeros()
+            tmp = ad.AnnData(x, var=a.var.copy())
+        else:
+            tmp = ad.AnnData(a.X.tocsr()[selected], var=a.var.copy())
+            sc.pp.normalize_total(tmp, target_sum=10000)
+            sc.pp.log1p(tmp)
+            scale = np.float32(10000) / totals.astype("f")
+            x.data = np.log1p(x.data.astype("f") * np.repeat(scale, np.diff(x.indptr)))
         sc.pp.highly_variable_genes(tmp, n_top_genes=2500, flavor="seurat")
         votes.update(genes[tmp.var.highly_variable])
         blocks.append(x)
@@ -98,17 +105,19 @@ def joint_expression(libraries, *, clean):
     if not obs.index.is_unique:
         raise ValueError("Use globally unique cell_id values across libraries")
     idx = genes.get_indexer(hvg)
-    z = sparse.vstack([block[:, idx] for block in blocks]).toarray()
+    z = sparse.vstack([block[:, idx] for block in blocks]).toarray().astype("f", copy=False)
     z -= z.mean(axis=0, dtype="d")
     z /= np.maximum(z.std(axis=0, dtype="d"), 0.01)
     np.clip(z, -10, 10, out=z)
     u, s, loadings = randomized_svd(z, n_components=36, n_iter=4, random_state=42)
     pcs = u * s
     import harmonypy
-    corrected = harmonypy.run_harmony(
-        pcs, obs, ["patient", "region"], nclust=55, theta=2, random_state=42,
-        max_iter_harmony=12, max_iter_kmeans=12, verbose=False
-    ).Z_corr.T.astype("f")
+    from threadpoolctl import threadpool_limits
+    with threadpool_limits(limits=5, user_api="blas"):
+        corrected = harmonypy.run_harmony(
+            pcs, obs, ["patient", "region"], nclust=55, theta=2, random_state=42,
+            max_iter_harmony=12, max_iter_kmeans=12, verbose=False
+        ).Z_corr.T.astype("f")
     if corrected.shape != pcs.shape or not np.isfinite(corrected).all():
         raise ValueError("Unexpected Harmony result. Check harmonypy version and axes.")
     graph = ad.AnnData(obs=obs)

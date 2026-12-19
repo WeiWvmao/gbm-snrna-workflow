@@ -1,4 +1,4 @@
-# Run from the repository root after manual expression review.
+# Run from the repository root after the full-spectrum transfer and marker audit.
 suppressPackageStartupMessages(library(Matrix))
 source("preprocess/cna.R")
 source("preprocess/dependencies.R")
@@ -42,6 +42,7 @@ run_profiles <- function() {
     m$review <- m$review | m$status == "low" | m$display == "Review"
     z <- q[, m$cell_id, drop = FALSE]
     stopifnot(all(abs(colSums(z) - m$native) <= 1e-4 * pmax(m$native, 1)))
+    m$native <- as.numeric(colSums(z))
     z@x <- z@x * rep(1e6 / m$native, diff(z@p))
     m <- select_references(log1p(z / 100), m)
     sel <- sort(order(-rowSums(z), method = "radix")[seq_len(6100L)])
@@ -54,7 +55,16 @@ run_profiles <- function() {
     save_tsv(data.frame(bin = names(bins), n_genes = unname(bins)), dest("windows.tsv"))
     save_tsv(data.frame(symbol = signals$used), dest("used.tsv"))
     for (name in c("MY", "EC", "TNK")) {
-      tab <- data.frame(cell_id = m$cell_id, signals[[name]], check.names = FALSE)
+      raw <- signals[[name]]
+      stopifnot(all(is.finite(raw)),
+                max(abs(colMeans(raw[m$ref == name, , drop = FALSE]))) < 1e-8)
+      # Keep precision near cutoffs and for all chromosome means.
+      disk <- round(raw, 5)
+      exact <- abs(raw) < 1e-5 | abs(abs(raw) - .1) < 1e-5 | abs(abs(raw) - .15) < 1e-5
+      disk[exact] <- raw[exact]
+      chr <- paste0("c", 1:22)
+      disk[, chr] <- raw[, chr]
+      tab <- data.frame(cell_id = m$cell_id, disk, check.names = FALSE)
       save_tsv(tab, dest(paste0(name, ".tsv")))
     }
     rm(z, signals, tab)

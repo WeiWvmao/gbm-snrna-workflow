@@ -1,19 +1,17 @@
-# GBM snRNA-seq | 配对核心与外周组织的单核注释
+# 胶质母细胞瘤配对单核 RNA 注释
 
-这套流程接收胶质母细胞瘤（GBM）同一供者肿瘤核心 **T** 和外周 **P** 的单核 RNA 计数，输出一张**每个核一行**的注释表。读者可以从表中追溯每个核的表达谱系、恶性身份判定依据、图谱标签和转录程序。
+**从配对的外周和核心文库出发，给每个核保留身份、证据等级、基础亚型和待复核原因。** 每个核做一次全谱 GBM-space 标签迁移，再结合标志基因和染色体表达判断身份。全谱表示同时考虑所有参考类别，参考核采用抽样子集。
 
-**先确定身份，再描述状态。** 例如，正常少突前体和恶性细胞都可能表达 OPC 标志。流程先记录这个核像哪类细胞，再看它的染色体表达偏移能否在同一供者的另一部位得到支持。进入恶性分支后才赋予肿瘤状态标签。细胞身份保留证据等级，状态允许多个程序同时活跃。
-
-|阶段|做什么|主要产物与方法|
+|阶段|主要问题|方法和产物|
 |---|---|---|
-|1　表达分群|逐库质控、检测双核、去环境 RNA，联合降维并按供者和部位做 Harmony 校正，Leiden 分群|[质控与分群](preprocess/README.md) · `cells.tsv`、`markers.tsv`|
-|2　谱系复核|按表达标志分支重聚类，记录混合群、候选参考群和判断理由|[参考核筛选](preprocess/cna.R) · `subgroups.tsv`、`subgroup_markers.tsv`|
-|3　逐核身份|每库独立计算染色体表达偏移，用同一供者另一部位的多个候选谱、标志基因和非肿瘤脑对照检查|[判定规则](identity/README.md) · [逐核代码](identity/verdict.py) · `calls.tsv`|
-|4　细胞状态|从 GBM-space 参考子集选 2,000 个共享特征，分别在恶性和髓系分支中迁移标签，为恶性核计算 Nomura 程序分数|[参考准备](reference/README.md) · [状态与分数](states/README.md) · `annotation.tsv`|
+|1　质控和联合分群|哪些核可用，哪些核的表达相似？|[逐库质控、去环境 RNA 和联合分群](preprocess/README.md)。保存每库 QC、联合 UMAP 和表达群标志。|
+|2　表达身份|图谱相似性和本批数据的标志是否支持同一解释？|[准备参考](reference/README.md)后做[一次全谱迁移和标志复核](annotation/README.md)。对混合群分析一次内部结构，每个核保留自身的证据。|
+|3　染色体信号|同一供者的另一部位能否支持本库观察到的信号？|按文库分别用髓系、内皮、T/NK 校正 infercna 表达谱，核查多个候选谱并引入非肿瘤脑对照。[染色体分析](preprocess/cna.R)及[证据判定](identity/README.md)。|
+|4　逐核定稿|哪些身份和亚型有足够证据，哪些需要保留分歧？|[逐核合并](identity/finalize.py)，生成 `work/annotation.tsv`、各文库汇总和 SHA-256。|
 
-## 准备输入
+## 输入与环境
 
-在仓库根目录创建 `inputs/`。下面的文件由使用者按各自的许可准备。分析过程离线运行。使用去标识化的文库和供者编号，保留文件校验和、软件版本、清单行序和两张人工审阅表。
+所有命令从仓库根目录执行。使用去标识化的文库和供者编号。保留原始文件校验和、清单顺序以及 Python 和 R 的版本记录。脚本使用本地输入，分析时无需联网。
 
 |路径|内容|
 |---|---|
@@ -21,62 +19,46 @@
 |`inputs/controls.tsv`|独立非肿瘤脑对照，覆盖星形胶质细胞与少突前体，可包括健康脑和非肿瘤损伤脑。各对照库含计数矩阵、基因表、核类型和分子数。文件夹路径相对仓库根目录解析。[字段和矩阵顺序](identity/README.md)|
 |`inputs/software/`|分别放入 [infercna](https://github.com/jlaffy/infercna/tree/84fb430d59bc33773f45d8713dd054b0061ef922)、[scalop](https://github.com/jlaffy/scalop/tree/d187f6ff89484425f1b8b7be22e2896b1d4869e6)、[GBM-CARE-WT](https://github.com/dravishays/GBM-CARE-WT/tree/383b0a320f0993a4529167cdb591dac63e103674) 三个同名目录，保留各自的 `R/` 子目录和 infercna 的 hg38 坐标文件。[加载清单](preprocess/dependencies.R)|
 |`inputs/GBM_LEAP_annotations_v2.18_12_24.h5ad`|[GBM-space 单核参考](https://www.gbmspace.org/)。程序按供者区段抽取约 3.6% 的参考核，并补齐未覆盖的细类。[抽样和选基因](reference/README.md)|
-|`inputs/nomura.xlsx`|[Nomura 等的补充表 2](https://pmc.ncbi.nlm.nih.gov/articles/PMC12081307/)，使用保留 TableS2 工作表的原始工作簿。[程序定义](states/README.md)|
 
-**运行环境**　建议使用 Python 3.11 和 R 4.5，先在独立 Python 环境运行 `python -m pip install -r requirements.txt`。在 R 中准备 Matrix、Seurat 5、caTools、matrixStats 和 Bioconductor decontX。确保 `Rscript --vanilla` 能找到这些包。原始矩阵、稠密主成分输入和逐库染色体矩阵需要充足内存，建议在计算节点运行。
+**运行环境**　建议使用 Python 3.11 和 R 4.5，先在独立 Python 环境运行 `python -m pip install -r requirements.txt`。在 R 中准备 Matrix、Seurat 5、caTools、matrixStats 和 Bioconductor decontX。确保 `Rscript --vanilla` 能找到这些包。原始矩阵、稠密主成分输入和逐库染色体矩阵需要充足内存，建议在计算节点运行。 decontX 的迭代记录按 1.8.0 接口检查。
 
-## 按顺序运行
+## 运行
 
-从仓库根目录运行 [workflow.py](workflow.py)。首次运行要求 `work/` 为空或尚未创建。各阶段共用同一份输出目录。两次审阅都按本批数据的表达标志填写，保留模板原有的群编号和核数。
-
-### 1　联合分群，指定复核分支
+首次运行需要空的 `work/` 目录。建议逐阶段检查，发现问题时保留原目录和日志，在新工作目录复算。
 
 ```sh
 python -B workflow.py expression
+python -B workflow.py transfer
+python -B workflow.py chromosomes
+python -B workflow.py finalize
 ```
 
-查看 `work/markers.tsv` 的群内外表达和 `work/cells.tsv` 的文库构成。把 `work/branches.template.tsv` 另存为 `inputs/branches.tsv`，逐群填写 `branch`。可填 Myeloid、Vascular、Lymphoid、Neuron、Mixed、Review 或 Other。胶质主群和成熟少突填 Other，在下一步分别记录。
+若尚未构建非肿瘤脑对照，先运行 expression，再按[转换说明](reference/README.md)生成并核查 `inputs/controls.tsv`，然后继续。全部输入已经准备好时，也可以在新目录一次执行 `python -B workflow.py all`。
 
-### 2　审阅亚群，指定参考候选
+### 各阶段检查
 
-```sh
-python -B workflow.py branches
-```
+1. 检查基因轴、保留核数、环境 RNA 比例和双核分数。上游 DoubletFinder 条码清单由用户提供。程序再运行 Scrublet。Harmony 用于分群，标志和染色体计算使用去污染后的表达矩阵。
+2. 核对 `work/annotation/atlas/atlas_qc.tsv` 中的锚点数和权重误差，查看 `cluster_review.tsv` 与 `sub_review.tsv` 里的冲突和混合群。每库需超过 30 个核并至少有 50 个迁移锚点。
+3. 每库三类参考各需至少 3 个核。稀少参考的结果对单个核更敏感。配对部位须有至少一个符合条件的候选谱，群内至少 50 核、待复核比例低于 20%，且有通过筛选的事件。条件不足会停止。
+4. 表中每个通过质控的 `library|barcode` 恰好出现一次。用 `work/by_library.tsv` 和 `work/by_evidence.tsv` 核查各文库的分母和未定率。保存 `annotation.sha256` 后再与外部标签比较。
 
-将 `work/review.template.tsv` 另存为 `inputs/review.tsv`，结合 `work/subgroup_markers.tsv`、初次分群的标志表和[谱系标志](identity/panels.tsv)填写。每行对应一个 cluster 与 subgroup 组合。`not_split` 表示保留原群。
+## 解读结果
 
-|字段|填写方法|
-|---|---|
-|`display`|Glia、Oligo、Neuron、Myeloid、Vascular、Lymphoid 或 Review。候选胶质群填 Glia，明确成熟少突填 Oligo。|
-|`candidate`|髓系候选填 MY，内皮填 EC，T 或 NK 填 TNK，其余填 `-`。血管壁、基质和 B 细胞不进入这三类参考。每个候选核还要通过[标志竞争检查](preprocess/cna.R)。|
-|`family`|星形胶质样填 AS，少突前体样填 OPC，其他填 other。|
-|`status` 和 `review`|低质填 low，其余填 broad。混合或证据冲突填 1，清楚填 0。|
-|`rationale`|简述支持和冲突标志，例如“多项内皮标志共同升高，缺少周细胞标志”。|
+- `identity` 分 Malignant、Nonmalignant 和 Unresolved。图谱与综合判定需支持同一身份。恶性核中的 M_paired 具有更强的配对支持，M_supported 单列。H_lineage 和 H_glial 分别保留其他宿主和胶质宿主的证据。
+- `broad` 为基础类别，`subtype` 为恶性九中类或相应宿主细类。权重接近的核可以有明确身份，同时保留未定亚型。用 `subtype_candidate`、`margin` 和 `fine_conflict` 复核。用 `umap_1` 和 `umap_2` 查看分布。
+- `glial_panel_review` 标出可能因检出多项 RTK 面板基因而被留在未定的宿主胶质候选。这些基因也能在非肿瘤脑表达。报告胶质比例时建议同时给出纳入、排除该组的数值。
+- 图谱相似性、标志和染色体偏移均由 RNA 推得。局限于一个部位、低表达或缺少大片段改变的恶性核可能留在未定。肿瘤 DNA 拷贝数需要独立证据。流程只定稿基础注释，表达程序发现和空间映射可在定稿后单独开展。
 
-### 3　计算身份和状态，汇总逐核结果
+## 测试与复现范围
 
 ```sh
-python -B workflow.py annotate
-```
-
-每个文库的髓系、内皮和 T/NK 参考分别至少需要 3 个合格核。每库用于跨部位匹配的胶质群中，至少一群须达到 50 核、待复核比例低于 20% 且通过染色体事件筛选。标签迁移时每个非空的文库分支需至少 50 个锚点（参考与查询之间的相似核配对）。缺少这些条件时流程停止，避免把证据不足的样本直接归为正常。
-
-## 如何读结果
-
-打开 **`work/annotation.tsv`**，用 `cell_id` 和 `work/cells.tsv` 对齐到联合 UMAP。表中保留所有通过质控的核。
-
-- **身份**　`tier` 的 M_support 和 M_possible 分别表示支持恶性和可能恶性，两档均进入恶性分支。Glial_host、Other_host 为宿主候选。Unresolved 单列。核查具体原因请看 `identity_reason` 和 `work/evidence/events.tsv`。
-- **状态**　恶性分支以 `malignant_middle` 的九个中类为主，保留细类、四组汇总和 `program_*` 连续分数。髓系分支看 `myeloid_fine`。全谱系 `atlas_*` 供核对，不回写身份。未进入的分支留空。
-- **解释范围**　染色体偏移和图谱标签均来自 RNA。配对筛选偏向两个部位共有的改变，单一部位独有或信号弱的恶性核更容易进入未定档。报告比例时注明分母，并列出各档数量。涉及 DNA 拷贝数的结论需要对应的 DNA 证据。
-
-## 检查与许可
-
-以下测试使用合成输入，覆盖参考筛选、配对证据、核编号对齐、图谱特征选择、标签迁移和程序打分。完整队列的端到端复跑仍待验证。
-
-```sh
-python -B -m unittest discover -s tests
+python -B -m unittest discover -s tests -v
+python -B -m unittest discover -s annotation/tests -v
 Rscript --vanilla tests/preprocess_smoke.R
-Rscript --vanilla tests/states.R
+Rscript --vanilla annotation/tests/transfer.R
+python -B -m annotation.tests.integration
 ```
 
-原创代码采用 [MIT 许可](LICENSE)。参考图谱、论文补表和第三方软件受各自的使用条款约束。仓库仅提供流程代码、方法说明、标志面板和合成测试。
+测试包含合成文库的 Seurat 迁移、标志复核、参考筛选、配对判定与冲突处理。另在研究环境中，固定表达图、迁移权重和染色体中间证据后，重算标志、复核分群、证据判定和逐核合并，核编号、身份、证据等级、基础类、亚型及复核子群均与冻结版一致。该检查只覆盖这些步骤。公开版调用 decontX 的标准接口，并在 R 中归一化迁移矩阵。原始输入开始的整条公开流程仍需独立复跑，软件版本、浮点精度和计算线程可能影响邻居和分群。
+
+原创代码采用 [MIT 许可](LICENSE)。第三方软件和图谱受各自许可约束。仓库仅包含通用代码、方法、标志表和合成测试。

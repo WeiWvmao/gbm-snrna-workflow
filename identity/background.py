@@ -59,9 +59,11 @@ def axes(query, external):
     cohort = set.intersection(*(set(symbols(d)) for d in query))
     common = cohort.intersection(*(set(symbols(d)) for d in external))
     keep = g.symbol.map(freq).fillna(0).ge(len(query) / 2) & ~g.symbol.str.startswith("HLA-")
-    p = g[keep].copy()
+    p = g[keep & g.symbol.isin(common)].copy()
     p = p[p.groupby(["chr", "bin"]).symbol.transform("size") >= 12]
-    p = p[p.symbol.isin(common)].sort_values(["chr", "bin", "symbol"]).reset_index(drop=True)
+    p = p.sort_values(["chr", "bin", "symbol"]).reset_index(drop=True)
+    if p.empty or p.groupby(["chr", "bin"]).size().min() < 12:
+        raise ValueError("Too few shared genes per control window")
     if set(p.chr) != set(range(1, 23)):
         raise ValueError("Common panel must cover all autosomes")
     return p, g[~g.symbol.isin(freq) & g.symbol.isin(cohort)].copy()

@@ -2,7 +2,7 @@
 
 **联合分析回答核的表达像哪类细胞。逐文库分析回答它与同库参考相比，哪些染色体区段的表达偏高或偏低。** 两者通过唯一核编号 `cell_id` 关联。参考库独立建立，核心和外周各算一次。
 
-公开脚本把单核表达处理、逐群审阅和染色体信号计算串起来。有两次人工输入，先为联合表达群分配复查分支，再结合分支标志确定各核的谱系和参考资格。使用者需自行准备计数矩阵、条码、软件和离线参考。**公开版尚未用完整队列从头复跑。**
+本流程先用同一套参考完成全谱标签迁移，再将表达证据与同库染色体偏移逐核核对。可以分阶段检查输入输出。
 
 ## 运行顺序
 
@@ -10,8 +10,8 @@
 
 1. 准备 UTF-8 制表符文件 `inputs/libraries.tsv`，含 `library donor region filtered_h5 raw_h5 singlets` 六列。每位供者有一个 P 外周和一个 T 核心文库。文库名使用唯一的字母、数字、下划线、点和连字符组合，以字母或数字开头。三个路径相对该清单解析，也可用绝对路径。前两个指向同一文库的 10x filtered、raw RNA H5，基因轴应为相同顺序的 Ensembl ID，名称为基因符号。最后一列指向 DoubletFinder 保留的原始条码，每行一条、无表头，可 gzip 压缩。
 2. 执行 `python -B workflow.py expression`。首次运行需要空输出目录。默认按首库基因符号去重，重复项加数字后缀。核编号为 `library|barcode`。
-3. 查阅 `work/markers.tsv` 和 `work/cells.tsv`，制作 `inputs/branches.tsv`，每个细分表达群 `cluster` 一行，另一列 `branch` 可填 Myeloid、Vascular、Lymphoid、Neuron、Mixed、Review 或 Other。胶质主群与单列成熟少突在此填 Other，保留后续审阅。联合命名请结合面板、群内检出率和文库构成。执行 `python -B workflow.py branches`。每个分支独立重建邻居图。若核数不足以形成至少两个 Harmony 中心，脚本明确提示并保留 `not_split`。
-4. 核对 `work/subgroups.tsv` 和 `work/subgroup_markers.tsv`。按[仓库说明](../README.md)填写 `inputs/review.tsv`。进入注释阶段后，[profiles.R](profiles.R) 按核编号读取审查结果，逐库计算染色体信号。
+3. 执行 `python -B workflow.py transfer`。对照 `work/annotation/cluster_review.tsv` 和 `sub_review.tsv`，核查分群、标志与参考候选数。
+4. 执行 `python -B workflow.py chromosomes`。[profiles.R](profiles.R) 按核编号读取 `work/review.tsv`，逐库独立选参考。
 
 `work/query.rds` 保存全基因去污染计数，行为 Ensembl ID、列为保留的核。`work/query_genes.tsv` 记录基因顺序。`work/graph.h5ad` 保存图和降维坐标，表达量另存。`work/libs/<library>/expression.npz` 为核 × 基因的 SciPy CSR 矩阵，数值为去污染计数按每万分子归一化再取 log1p，行列分别对应同目录的 `cells.tsv`、`genes.tsv`。核表的 `cluster` 对应分辨率 2.2，`coarse` 对应 1.1，`ambient` 表示校正所去除的分子比例，`native_genes` 为校正后计数 ≥ 0.5 的基因数。
 
@@ -41,7 +41,7 @@
 
 ## 3　谱系和参考核
 
-用校正后 log1p 表达量计算群内外均值之差，除以差值的标准误作描述性排序。逐群审阅前 50 个基因、面板平均表达、检出率和文库构成，并补看同大类内部排名。髓系、血管及基质、淋巴、神经元、混合和待复查分支各自重聚类，最多 2,000 个局部高变基因、30 个主成分、Harmony、18 邻居、Leiden 分辨率 0.65。人工指定各亚群的候选参考类型，并标出混合、不稳定或待复核的核。新的数据需要重新审阅和记录，群编号无法跨批次套用。
+逐群比较基因均值和检出率。对标志、图谱或质量出现分歧的群，利用全体核已有表达图中的群内连边再做一次 Leiden。各核保留自己的证据。图谱大类与最高扩展标志同时支持的髓系、内皮和 T/NK 核可进入相应参考候选，具体规则见[逐核表达复核](../annotation/README.md)。
 
 [cna.R](cna.R) 包含固定的标志基因面板和核级规则。每库调用一次。
 
@@ -69,4 +69,4 @@ glial_profiles <- signals$MY[cells$display == "Glia", windows, drop = FALSE]
 
 infercna 用前 6,000 个基因、100 基因滑窗进行平滑，取 22 条常染色体。三套参考分别运行 refCorrect2，noise=0.1、zero_inflate=FALSE。在 10 Mb 窗口和整条染色体上分别求基因均值，再扣同库该参考核的残留均值。输出的 MY、EC、TNK 均为核 × 特征矩阵。窗口如 `7_0` 表示第 7 号染色体前 1,000 万碱基，`c7` 为整条平均。相邻窗口可能共享平滑信息。只跳过平滑函数在末尾补出的至多两行数字占位符，其他无法定位的基因会触发报错。全程未做 HMM 分段，偏移的单位是相对表达，无法直接读成 DNA 拷贝数。
 
-**进入身份审查前还需要单独分群。** `cells$display` 来自人工表达注释。主分析仅对每库 Glia（候选胶质群，排除单列成熟少突和其他谱系）用 MY 谱聚类。选本库覆盖至少 3 个基因的窗口，免列缩放，PCA 取 25 维。每核取 30 个邻居，距离除以该核第 30 邻居距离（下限 1e−8），边权为 exp(−相对距离²)，双向取最大。igraph Leiden 使用 modularity 目标，分辨率 0.6，迭代 4 次，种子 42。每库单独编号染色体群。跨库比较取各库都通过覆盖要求的公共窗口。另行构建的 20 Mb 外部对照分数与上述 10 Mb 曲线分开保存。
+**进入身份审查前还需要单独分群。** `cells$display` 来自图谱和逐核表达复核。主分析仅对每库 Glia（候选胶质群，排除单列成熟少突和其他谱系）用 MY 谱聚类。选本库覆盖至少 3 个基因的窗口，免列缩放，PCA 取 25 维。每核取 30 个邻居，距离除以该核第 30 邻居距离（下限 1e−8），边权为 exp(−相对距离²)，双向取最大。igraph Leiden 使用 modularity 目标，分辨率 0.6，迭代 4 次，种子 42。每库单独编号染色体群。跨库比较取各库都通过覆盖要求的公共窗口。另行构建的 20 Mb 外部对照分数与上述 10 Mb 曲线分开保存。

@@ -15,9 +15,11 @@
 !/reference/README.md
 !/reference/*.py
 !/reference/*.R
-!/states/README.md
-!/states/*.R
-!/states/*.py
+!/annotation/README.md
+!/annotation/*.R
+!/annotation/*.py
+!/annotation/tests/*.py
+!/annotation/tests/*.R
 !/tests/*.py
 !/tests/*.R
 /inputs/

@@ -87,6 +87,15 @@ class R1(unittest.TestCase):
         hit = self.evaluate(tables)[0]
         self.assertEqual((hit["call"], hit["shared_hits"]), ("M_possible", "1"))
 
+    def test_neutral_windows_do_not_support_loss(self):
+        tables = fixtures()
+        for key in list(tables[0][0]):
+            if key.startswith("w_5_"):
+                tables[0][0][key] = 0
+        hit = self.evaluate(tables)[0]
+        self.assertEqual((hit["own_hits"], hit["local_events"]), ("1", "2"))
+        self.assertNotEqual(hit["call"], "M_support")
+
     def test_non_tumor_background(self):
         tables = fixtures()
         tables[1][0]["margin"] = profile(2)["my"]

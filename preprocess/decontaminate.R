@@ -22,6 +22,9 @@ decontaminate_library <- function(counts_B, raw_droplets, filtered_ids, clusters
     delta = c(10, 10), estimateDelta = TRUE, convergence = 0.001,
     iterLogLik = 10L, seed = 12345
   )
+  iters <- vapply(model$estimates, function(b) as.integer(b$iteration), integer(1))
+  if (length(iters) != 1L || anyNA(iters) || any(iters < 1L | iters >= 500L))
+    stop("Check decontX iteration limit or package version")
   corrected <- model$decontXcounts
   native <- Matrix::colSums(corrected)
   stopifnot(identical(dimnames(corrected), dimnames(counts_B)),

@@ -1,6 +1,7 @@
 """Paired-region evidence rules for RNA profiles. Python 3.10+, no dependencies."""
 import argparse
 import csv
+import gzip
 import math
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -33,7 +34,8 @@ def vector(row, key):
 
 
 def rows(path, fields, windows=None):
-    with open(path, encoding="utf-8-sig", newline="") as f:
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
         names = reader.fieldnames or []
         missing = set(fields.split()).difference(names)
@@ -177,12 +179,12 @@ def classify(row, windows, local, groups, cutoff):
     curve = unit_curve(x)
     signs = defaultdict(list)
     for key, v in zip(windows, x):
-        signs[int(key.split("_")[1])].append(v > 0)
+        signs[int(key.split("_")[1])].append(v)
     hits, strong = set(), set()
     refs = zip(*(vector(row, k) for k in ("my", "ec", "tnk")))
     for j, (my, ec, tnk) in enumerate(refs, 1):
-        pos = sum(signs[j]) / len(signs[j])
-        coh = pos if my > 0 else 1 - pos
+        # Exactly neutral windows are not losses.
+        coh = sum(v * my > 0 for v in signs[j]) / len(signs[j])
         if abs(my) >= 0.10 and coh >= 0.5 and (my * ec > 0 or my * tnk > 0):
             event = j if my > 0 else -j
             hits.add(event)
@@ -224,7 +226,7 @@ def run(cells, events, controls, output):
         try:
             writer = csv.writer(f, delimiter="\t", lineterminator="\n")
             writer.writerow(("id library display call reason own_hits shared_hits cross_multi "
-                             "best_score q95 matched_library passed_pattern passed_events").split())
+                             "best_score q95 matched_library passed_pattern passed_events local_events").split())
             for r in rows(cells, fields, windows):
                 key, lib, group = r["id"], r["library"], r["pattern"]
                 if key in seen or ((group != ".") != (r["display"] == "Glia")):
@@ -233,7 +235,7 @@ def run(cells, events, controls, output):
                 opposite = paired[lib]
                 own = local[lib, group] if group != "." else set()
                 result = classify(r, windows, own, sources[opposite], limits[opposite])
-                writer.writerow([key, lib, r["display"], *result[:-2], opposite, *result[-2:]])
+                writer.writerow([key, lib, r["display"], *result[:-2], opposite, *result[-2:], len(own)])
         except Exception:
             f.close()
             out.unlink()
