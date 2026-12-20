@@ -99,3 +99,16 @@ EGFR、MDM2、CDK4、SEC61G、LANCL2 在代码里沿用面板名 RTK。检出至
 - RTK 组合是惟一未过的宿主条件。保留 `middle` 作为候选类别及原始未定原因，统计组成时并列给出含、未含这批候选的结果。
 
 这些门槛是研究用的操作定义。训练映射模型时，记录每类纳入的核数、未定比例以及对上述候选的处理。
+## 按文库查清未定原因
+
+在项目根目录运行 `python -B -m identity.uncertainty work/annotation.tsv work/identity_reasons.tsv`。程序核对唯一核编号、原始审查标志和最后身份，按先前实际触发的理由统计，不改标签，不重新评分。
+
+|reason|统计条件|
+|---|---|
+|ambient_only|环境 RNA 估计比例至少 20%，且未触发下列其他复核条件。后面的判定尚未通过检验，不能直接分派身份。|
+|ambient_plus_other|环境 RNA 至少 20%，同时触发其他复核条件。|
+|other_review|环境 RNA 低于 20%，触发其他复核条件。包括校正后检出基因少于 300、图谱大类待定、标志冲突或标志过弱。|
+|其他 U_ 开头的行|保留每个核原有的第一项未定原因，可分别查看配对证据冲突、身份冲突、混合谱系、信号稀少和其余证据不足。|
+|M_ 和 H_ 开头的行|身份已经确定。若具体亚型尚未判定，在 unresolved_subtype_only 单列计数。|
+
+同一文库所有行的 `nuclei` 相加等于 `library_total`。各行的 `fraction_of_library` 使用这个总数作分母。`glial_review` 和 `unresolved_subtype_only` 都是行内子集，不再追加到总数。20% 是工作流程的筛查门槛，环境 RNA 比例是模型估计值。若改门槛，应分开记录身份转变与误判证据。

@@ -49,6 +49,14 @@ python -B workflow.py finalize
 - `glial_panel_review` 标出可能因检出多项 RTK 面板基因而被留在未定的宿主胶质候选。这些基因也能在非肿瘤脑表达。报告胶质比例时建议同时给出纳入、排除该组的数值。
 - 图谱相似性、标志和染色体偏移均由 RNA 推得。局限于一个部位、低表达或缺少大片段改变的恶性核可能留在未定。肿瘤 DNA 拷贝数需要独立证据。流程只定稿基础注释，表达程序发现和空间映射可在定稿后单独开展。
 
+### 复核未定核
+
+用下列只读命令把未定原因按文库拆开，输出到一个新文件。每个核只计一次。结果可区分仅环境 RNA 触发、同时触发其他条件、标志复核、证据不足和身份冲突。另列身份已定但亚型未定的数量。详见[判定及审查口径](identity/README.md)。
+
+```sh
+python -B -m identity.uncertainty work/annotation.tsv work/identity_reasons.tsv
+```
+
 ## 测试与复现范围
 
 ```sh
