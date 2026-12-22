@@ -1,0 +1,42 @@
+library(Seurat)
+library(Matrix)
+read_table=function(p) read.delim(p,quote="",check.names=FALSE,stringsAsFactors=FALSE)
+rna=function(x) CreateSeuratObject(counts=CreateAssayObject(data=x),assay="RNA")
+tmp=Sys.getenv('TMPDIR')
+options(future.globals.maxSize=40*1024^3)
+set.seed(42)
+labels=read_table(file.path(tmp,'train.tsv'))
+batch=read_table(file.path(tmp,'query.tsv'))
+getpc=function(name,n) {
+ m=readBin(file.path(tmp,paste0(name,'.bin')),numeric(),n=30*n)
+ stopifnot(length(m)==30*n,all(is.finite(m)))
+ matrix(m,ncol=30,byrow=TRUE)
+}
+pc=getpc('ref',nrow(labels));proj=getpc('query',nrow(batch))
+W=as.matrix(read.delim(file.path(tmp,'w.tsv'),header=FALSE))
+genes=paste0('g',1:nrow(W));ids=paste0('q',1:nrow(proj))
+dimnames(pc)=list(labels$cell_id,paste0('PC_',1:30))
+dimnames(proj)=list(ids,colnames(pc));dimnames(W)=list(genes,colnames(pc))
+empty=function(cells)rna(sparseMatrix(i=integer(),j=integer(),x=numeric(),dims=c(length(genes),length(cells)),dimnames=list(genes,cells)))
+ref=empty(labels$cell_id)
+ref[["pca"]]=CreateDimReducObject(embeddings=pc,loadings=W,key="PC_",assay="RNA")
+VariableFeatures(ref)=genes
+q=empty(ids)
+key=read_table("inputs/classes.tsv")
+lab=setNames(key$code[match(labels$fine,key$fine)],labels$cell_id)
+stopifnot(!anyNA(lab))
+transfer=Seurat::FindTransferAnchors
+en=new.env(parent=environment(transfer))
+en$ProjectCellEmbeddings=function(reference,query,...){
+ stopifnot(identical(colnames(query),paste0(ids,"_query")),identical(colnames(reference),paste0(labels$cell_id,"_reference")))
+ z=proj;rownames(z)=colnames(query);z
+}
+environment(transfer)=en
+anchors=transfer(reference=ref,query=q,normalization.method="LogNormalize",reduction="pcaproject",reference.reduction="pca",features=genes,npcs=30,dims=1:30,k.anchor=5,k.score=30,k.filter=NA,nn.method="annoy",n.trees=50,verbose=TRUE)
+print(nrow(anchors@anchors))
+pred=TransferData(anchorset=anchors,refdata=lab,dims=1:30,weight.reduction="pcaproject",k.weight=50,verbose=TRUE)
+scores=matrix(0,length(ids),nrow(key))
+ix=key$code%in%lab
+scores[,ix]=as.matrix(pred[ids,paste0('prediction.score.',key$code[ix]),drop=FALSE])
+stopifnot(max(abs(rowSums(scores)-1))<1e-5)
+writeBin(as.vector(t(scores)),file.path(tmp,'anchor.bin'))
