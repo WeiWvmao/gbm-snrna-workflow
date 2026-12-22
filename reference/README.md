@@ -18,10 +18,4 @@ Rscript reference/to_rds.R work/ref
 
 ## 可选的非肿瘤脑对照转换器
 
-如果已经按 [identity 输入格式](../identity/README.md) 准备了 `inputs/controls.tsv`，可以跳过转换。若持有 Siletti 和 GSE279180 相应版本原始计数，可在 expression 完成后运行以下命令。
-
-```sh
-python reference/controls.py work/query_genes.tsv work/controls --sil inputs/siletti --ms inputs/ms
-```
-
-Siletti 输入为该目录下的 `raw/HumanBrainCellAtlas_v1_All_non_neuronal_cells.h5ad` 和 `raw/HumanBrainCellAtlas_v1_All_neurons.h5ad`。保留至少 300 个记录的行，按供者、细胞类及大脑皮层与其他部位分层抽样。MS 输入为 `raw/annotations/GSE279180_sn_atlas.h5ad`，供者键取 patient_id 的首个空格分隔字段。核对输出的 `control_qc.tsv` 与原数据标注、同人多块组织对应关系后，将 `work/controls/controls.tsv` 复制到 `inputs/controls.tsv`。清单内的相对路径均以仓库根目录为基准。
+本分支所需的连续谱格式见 [复核输入](../review/README.md)。旧版窗口汇总不能代替双参考连续谱。

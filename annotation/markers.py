@@ -97,7 +97,8 @@ def measurements(cells, genes, values):
     mixed = (other > 0) & (other >= .5 * s1)
     tie = (s1 == s2) & ~sparse_panel
     lineage_tie = (s1 == other) & ~sparse_panel
-    poor = (cells.ambient >= .2) | (cells.native_genes < 300)
+    # The correction fraction is descriptive only.
+    poor = cells.native_genes < 300
     info = pd.DataFrame({
         "m1": np.where(sparse_panel, "-", first), "strength": s1,
         "m2": np.where(s2 > 0, second, "-"), "strength2": s2,

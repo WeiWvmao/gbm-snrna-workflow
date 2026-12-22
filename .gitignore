@@ -26,3 +26,6 @@
 /work/
 .venv/
 __pycache__/
+!/review/*.py
+!/review/*.md
+!/figures/*.png

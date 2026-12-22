@@ -8,7 +8,7 @@ from scipy import sparse
 from annotation import markers, run
 
 
-def make_data(cases):
+def make_data(cases, ambient=0.):
     symbols = pd.Index(sorted({gene for panel in markers.PANEL.values() for gene in panel}))
     x = np.zeros((len(cases), len(symbols)))
     atlas, role = [], []
@@ -18,7 +18,7 @@ def make_data(cases):
         atlas.append(label)
         role.append("Malignant" if label == "OPC-like" else "TME")
     cells = pd.DataFrame(dict(cell_id=[f"cell{i}" for i in range(len(cases))],
-                              native=1000, ambient=0., native_genes=500, middle=atlas,
+                              native=1000, ambient=ambient, native_genes=500, middle=atlas,
                               binary=role, cluster="mixed", donor="donor", library="example",
                               malignant_score=np.array(role) == "Malignant"))
     return markers.measurements(cells, symbols, x)
@@ -34,6 +34,14 @@ class TestMarkers(unittest.TestCase):
         self.assertEqual(x.family.iloc[-2:].tolist(), ["OPC", "AS"])
         self.assertEqual(x.review.sum(), 0)
         self.assertEqual(x.loc[0, "MY_det"], len(markers.PANEL["MY"]))
+
+    def test_ambient_has_no_effect_on_reference_or_review(self):
+        cases = [("MY", "Myeloid"), ("EC", "Vascular-associated"), ("OPC", "OPC-like")]
+        baseline = run.review(make_data(cases))
+        for v in (.2, .6):
+            check = run.review(make_data(cases, ambient=v))
+            for k in ["m_low", "review", "candidate", "ref_clean"]:
+                self.assertEqual(baseline[k].tolist(), check[k].tolist())
 
     def test_conflicts_and_quality(self):
         x = make_data([("PTPRC", "Myeloid"), ("MY", "Astrocytes"),

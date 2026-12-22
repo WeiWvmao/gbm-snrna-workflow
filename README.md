@@ -1,72 +1,95 @@
-# 胶质母细胞瘤配对单核 RNA 注释
+# GBM 单核转录组注释与染色体证据复核
 
-**从配对的外周和核心文库出发，给每个核保留身份、证据等级、基础亚型和待复核原因。** 每个核做一次全谱 GBM-space 标签迁移，再结合标志基因和染色体表达判断身份。全谱表示同时考虑所有参考类别，参考核采用抽样子集。
-
-|阶段|主要问题|方法和产物|
-|---|---|---|
-|1　质控和联合分群|哪些核可用，哪些核的表达相似？|[逐库质控、去环境 RNA 和联合分群](preprocess/README.md)。保存每库 QC、联合 UMAP 和表达群标志。|
-|2　表达身份|图谱相似性和本批数据的标志是否支持同一解释？|[准备参考](reference/README.md)后做[一次全谱迁移和标志复核](annotation/README.md)。对混合群分析一次内部结构，每个核保留自身的证据。|
-|3　染色体信号|同一供者的另一部位能否支持本库观察到的信号？|按文库分别用髓系、内皮、T/NK 校正 infercna 表达谱，核查多个候选谱并引入非肿瘤脑对照。[染色体分析](preprocess/cna.R)及[证据判定](identity/README.md)。|
-|4　逐核定稿|哪些身份和亚型有足够证据，哪些需要保留分歧？|[逐核合并](identity/finalize.py)，生成 `work/annotation.tsv`、各文库汇总和 SHA-256。|
-
-## 输入与环境
-
-所有命令从仓库根目录执行。使用去标识化的文库和供者编号。保留原始文件校验和、清单顺序以及 Python 和 R 的版本记录。脚本使用本地输入，分析时无需联网。
-
-|路径|内容|
-|---|---|
-|`inputs/libraries.tsv`|每位供者恰好一份 P 和一份 T。六列依次为 `library donor region filtered_h5 raw_h5 singlets`，用制表符分隔。后三列为两个 10x RNA H5 和上游 DoubletFinder 保留条码文件的路径，相对该清单解析。[格式要求](preprocess/README.md)|
-|`inputs/controls.tsv`|独立非肿瘤脑对照，覆盖星形胶质细胞与少突前体，可包括健康脑和非肿瘤损伤脑。各对照库含计数矩阵、基因表、核类型和分子数。文件夹路径相对仓库根目录解析。[字段和矩阵顺序](identity/README.md)|
-|`inputs/software/`|分别放入 [infercna](https://github.com/jlaffy/infercna/tree/84fb430d59bc33773f45d8713dd054b0061ef922)、[scalop](https://github.com/jlaffy/scalop/tree/d187f6ff89484425f1b8b7be22e2896b1d4869e6)、[GBM-CARE-WT](https://github.com/dravishays/GBM-CARE-WT/tree/383b0a320f0993a4529167cdb591dac63e103674) 三个同名目录，保留各自的 `R/` 子目录和 infercna 的 hg38 坐标文件。[加载清单](preprocess/dependencies.R)|
-|`inputs/GBM_LEAP_annotations_v2.18_12_24.h5ad`|[GBM-space 单核参考](https://www.gbmspace.org/)。程序按供者区段抽取约 3.6% 的参考核，并补齐未覆盖的细类。[抽样和选基因](reference/README.md)|
-
-**运行环境**　建议使用 Python 3.11 和 R 4.5，先在独立 Python 环境运行 `python -m pip install -r requirements.txt`。在 R 中准备 Matrix、Seurat 5、caTools、matrixStats 和 Bioconductor decontX。确保 `Rscript --vanilla` 能找到这些包。原始矩阵、稠密主成分输入和逐库染色体矩阵需要充足内存，建议在计算节点运行。 decontX 的迭代记录按 1.8.0 接口检查。
-
-## 运行
-
-首次运行需要空的 `work/` 目录。建议逐阶段检查，发现问题时保留原目录和日志，在新工作目录复算。
-
-```sh
-python -B workflow.py expression
-python -B workflow.py transfer
-python -B workflow.py chromosomes
-python -B workflow.py finalize
+```mermaid
+flowchart TD
+    A["9 位供者 · 18 份单核文库<br/>外周 P 与核心 T"] --> B["逐文库过滤<br/>单核清单 · UMI ≥ 1,000 · 基因 ≥ 500 · 线粒体比例低于 5%"]
+    B --> C["Scrublet 评分和初步表达聚类<br/>空液滴估计环境 RNA"]
+    C --> D["逐库 DecontX 校正<br/>保留双细胞分数 ≤ 0.25 的核"]
+    D --> E["214,393 核 · 3,200 个变异基因<br/>36 维 PCA → Harmony 校正供者与区域"]
+    E --> F["18 近邻 · Leiden 聚类<br/>标志基因复核与内部参考筛选"]
+    R["GBM-space · 12 位供者<br/>36,915 个参考核 · 99 个细类"] --> G["每文库一次 Seurat 锚点迁移<br/>2,000 个基因 · 30 维参考 PCA"]
+    D --> G
+    G --> I["逐核累加两侧权重<br/>Undefined 弃权 · 平票保留"]
+    G --> F
+    F --> J["每文库独立计算 infercna 谱<br/>髓系与内皮分别校正"]
+    J --> K["10 Mb 窗口分群 · 人工审查事件<br/>锁定文库内模式及染色体集合"]
+    I --> L["在 Harmony 空间分开聚类<br/>宿主候选池与恶性候选池"]
+    E --> L
+    K --> M["按文库拆分表达簇<br/>比较两参考下连续染色体谱的九个分位数"]
+    L --> M
+    N["健康及损伤脑 · 16 位供者<br/>星胶与 OPC 分开构建固定对照"] --> M
+    O["同库当前恶性池按模式分组<br/>排除待评父簇"] --> M
+    M --> P{"父簇更接近另一侧？"}
+    P -->|是| Q["局部表达细分<br/>子簇再与同一组模板比较"]
+    P -->|否或证据缺失| T["保留当前身份"]
+    Q --> U{"子簇也支持改变？"}
+    U -->|否| T
+    U -->|是| V["双向移动整个子簇"]
+    T --> W["本轮同步更新，记录方向和数量"]
+    V --> W
+    W --> X{"本轮无变化、重复状态或达到 30 轮？"}
+    X -->|否| L
+    X -->|否| O
+    X -->|是| Y["输出停止原因和逐核结果<br/>保留初判、调整、亚型与复核记录"]
+    classDef blue fill:#102f54,stroke:#538ec5,stroke-width:1.4px,color:#c6e6ff;
+    class A,B,C,D,E,F,G,I,J,K,L,M,N,O,P,Q,T,U,V,W,X,Y,R blue;
+    linkStyle default stroke:#6595bc,stroke-width:1.4px;
 ```
 
-若尚未构建非肿瘤脑对照，先运行 expression，再按[转换说明](reference/README.md)生成并核查 `inputs/controls.tsv`，然后继续。全部输入已经准备好时，也可以在新目录一次执行 `python -B workflow.py all`。
+**研究审阅版 · Multi57**　本文档记录一次已完成的抽样参考分析。图谱展示覆盖 1,025,329 个核，本次迁移实际使用其中 36,915 个。全量参考迁移将单独更新。图中供者以 A–I 匿名表示。仓库仅包含通用代码、方法及汇总图。
 
-### 各阶段检查
+## 方法与结果
 
-1. 检查基因轴、保留核数、环境 RNA 比例和双核分数。上游 DoubletFinder 条码清单由用户提供。程序再运行 Scrublet。Harmony 用于分群，标志和染色体计算使用去污染后的表达矩阵。
-2. 核对 `work/annotation/atlas/atlas_qc.tsv` 中的锚点数和权重误差，查看 `cluster_review.tsv` 与 `sub_review.tsv` 里的冲突和混合群。每库需超过 30 个核并至少有 50 个迁移锚点。
-3. 每库三类参考各需至少 3 个核。稀少参考的结果对单个核更敏感。配对部位须有至少一个符合条件的候选谱，群内至少 50 核、待复核比例低于 20%，且有通过筛选的事件。条件不足会停止。
-4. 表中每个通过质控的 `library|barcode` 恰好出现一次。用 `work/by_library.tsv` 和 `work/by_evidence.tsv` 核查各文库的分母和未定率。保存 `annotation.sha256` 后再与外部标签比较。
+### 1　单核预处理和表达整合
 
-## 解读结果
+纳入 9 位供者的 18 份胶质母细胞瘤单核 RNA 测序文库。P 表示外周取材，T 表示核心取材。每库在提供的单核清单内保留 UMI 数 ≥1,000、检出基因数 ≥500、线粒体转录本比例 <5% 的核。采用 [Scrublet](https://pubmed.ncbi.nlm.nih.gov/30954476/) 估计双细胞分数，预期双细胞率为 0.06，主成分数为 20。用基础质控集形成初始表达群，按文库以原始矩阵中未被捕获为细胞的低计数液滴估计背景，使用 [DecontX](https://doi.org/10.1186/s13059-020-1950-6) 校正环境 RNA。保留双细胞分数 ≤0.25 的核，共 214,393 个。记录环境 RNA 扣减比例，不以该比例再次筛除核。低检出和细胞周期标记用于内部参考筛选，不能单独否决宿主身份。
 
-- `identity` 分 Malignant、Nonmalignant 和 Unresolved。图谱与综合判定需支持同一身份。恶性核中的 M_paired 具有更强的配对支持，M_supported 单列。H_lineage 和 H_glial 分别保留其他宿主和胶质宿主的证据。
-- `broad` 为基础类别，`subtype` 为恶性九中类或相应宿主细类。权重接近的核可以有明确身份，同时保留未定亚型。用 `subtype_candidate`、`margin` 和 `fine_conflict` 复核。用 `umap_1` 和 `umap_2` 查看分布。
-- `glial_panel_review` 标出可能因检出多项 RTK 面板基因而被留在未定的宿主胶质候选。这些基因也能在非肿瘤脑表达。报告胶质比例时建议同时给出纳入、排除该组的数值。
-- 图谱相似性、标志和染色体偏移均由 RNA 推得。局限于一个部位、低表达或缺少大片段改变的恶性核可能留在未定。肿瘤 DNA 拷贝数需要独立证据。流程只定稿基础注释，表达程序发现和空间映射可在定稿后单独开展。
+按每核总量归一化至 10,000 后进行 log1p 转换。各库选择 2,500 个高变基因，按进入各库高变基因集的次数排序，经[特征排除](preprocess/expression.py)后取 3,200 个。对中心化和标准化表达矩阵截断至 ±10，通过随机奇异值分解获得 36 维主成分。用 [Harmony](https://www.nature.com/articles/s41592-019-0619-0) 校正供者和取材区域两个变量，θ=2，内部簇数 55，两层最大迭代次数均为 12。以 18 近邻分别在分辨率 1.1 和 2.2 下运行 [Leiden](https://www.nature.com/articles/s41598-019-41695-z)。两幅 UMAP 均取 min_dist=0.32、125 次迭代和随机种子 42。
 
-### 复核未定核
+![同一批核按匿名供者着色，左侧为校正前 PCA，右侧为 Harmony 后](figures/integration.png)
 
-用下列只读命令把未定原因按文库拆开，输出到一个新文件。每个核只计一次。结果可区分仅环境 RNA 触发、同时触发其他条件、标志复核、证据不足和身份冲突。另列身份已定但亚型未定的数量。详见[判定及审查口径](identity/README.md)。
+**图 a–b**　左图使用质控和去污染后的 PCA 坐标，右图使用 Harmony 坐标。两图各自计算 UMAP。取材区域参与校正，区域间表达变化应回到未整合表达量并按供者配对检验。
 
-```sh
-python -B -m identity.uncertainty work/annotation.tsv work/identity_reasons.tsv
-```
+### 2　图谱迁移与初始身份
 
-## 测试与复现范围
+从 [de Jong 等的 GBM-space](https://www.nature.com/articles/s41586-026-11234-8) 单核图谱中，按供者在文件内的连续区段抽取约 3.6% 相邻行，未覆盖细类各补一核，随机种子 201219。12 位供者共 36,915 个参考核覆盖 99 个细类，其中宿主星胶 260 个、宿主 OPC 533 个。炎症型星胶仅 69 个，稀有状态代表性有限。
 
-```sh
-python -B -m unittest discover -s tests -v
-python -B -m unittest discover -s annotation/tests -v
-Rscript --vanilla tests/preprocess_smoke.R
-Rscript --vanilla annotation/tests/transfer.R
-python -B -m annotation.tests.integration
-```
+采用 [Seurat 锚点迁移](https://www.sciencedirect.com/science/article/pii/S0092867419305598)，在参考和查询共同基因中按参考离散度选取 2,000 个基因。各库分别投影至参考 PCA 的前 30 维，k.anchor=5、k.score=30、k.weight=50，Annoy 树数 50。汇总 99 类原始权重，分别计算恶性 M、宿主 H 和 Undefined U。复核入口从 H 排除 U，M 与 H 差值绝对值 ≤10⁻¹⁰ 时记平票。其余核在胜出一侧按中类合计权重取最大值。标志表达和混合表达簇用于审查与参考筛选，不作为独立的 DNA 证据。
 
-测试包含合成文库的 Seurat 迁移、标志复核、参考筛选、配对判定与冲突处理。另在研究环境中，固定表达图、迁移权重和染色体中间证据后，重算标志、复核分群、证据判定和逐核合并，核编号、身份、证据等级、基础类、亚型及复核子群均与冻结版一致。该检查只覆盖这些步骤。公开版调用 decontX 的标准接口，并在 R 中归一化迁移矩阵。原始输入开始的整条公开流程仍需独立复跑，软件版本、浮点精度和计算线程可能影响邻居和分群。
+![作者完整图谱与本队列迁移后的初始中类](figures/transfer.png)
 
-原创代码采用 [MIT 许可](LICENSE)。第三方软件和图谱受各自许可约束。仓库仅包含通用代码、方法、标志表和合成测试。
+**图 c–d**　左图使用作者完整图谱自带的 UMAP，右图在本队列的 Harmony UMAP 上显示初判。两图共用颜色，坐标独立。迁移发生在表达特征空间中。
+
+### 3　逐文库构建染色体表达谱
+
+参考 [Nomura 等](https://www.nature.com/articles/s41588-025-02167-5) 的染色体表达分析，调用 infercna 平滑相邻 100 个基因，采用 refCorrect2 校正，noise=0.1。每库分别筛选髓系、内皮及 T/NK 内部参考。最终距离计算使用髓系和内皮两套连续谱。内部参考要求表达类别一致、通过参考复核、检出周期标志少于两个且本谱系评分超过竞争谱系，详见[参考规则](preprocess/cna.R)。
+
+在文库内以髓系参考的 10 Mb 窗口对候选胶质核聚类，保留覆盖至少 3 个基因的窗口。取 25 个主成分，构建 30 近邻图，按第 30 邻居距离缩放，使用加权 Leiden 分群，分辨率 0.6。结合区段覆盖、参考间一致性、既往 DNA 与 RNA 证据及非肿瘤对照人工复核，冻结 234 条文库、模式和事件记录，涉及 17 份文库。**入选事件表是人工审查输入**，没有事件的文库沿用初判。无需 P 和 T 同时命中。
+
+复核使用每库入选染色体编号的并集。同一染色体的正负方向不重复计维，保留表达谱本身的符号。最终比较采用染色体均值，10 Mb 窗口用于发现分群。此处没有用 Broad inferCNV 的 HMM 离散预测决定身份。
+
+### 4　表达簇的双向复核
+
+将初判恶性核和初判宿主核分池，在各池内的 Harmony 坐标上以 18 近邻、Leiden 分辨率 2、种子 42、3 次迭代聚类。按文库拆分每个表达簇，仅复核有可用事件的初判恶性核、宿主星胶和 OPC。共 151,278 个核进入比较，63,107 个非平票核沿用初判，另有 8 个平票核。
+
+使用 [Siletti 成人脑图谱](https://pubmed.ncbi.nlm.nih.gov/37824663/) 和[多发性硬化病灶及对照数据 GSE279180](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE279180) 的 16 位供者、20 份样本、21,012 个核。星胶和 OPC 分别汇总。对每个参考和染色体维度计算 10% 至 90% 的九个十分位数，先在供者内跨样本取中位数，再跨供者取中位数，固定两套宿主模板。恶性模板取同库当前恶性池内各入选模式的分位数，每次排除整个待评父簇。
+
+距离为所有参考、入选染色体和分位数上绝对差的均值。令 Δ = 最近宿主模板距离 − 最近恶性模板距离。宿主簇 Δ > 10⁻¹⁰ 或恶性簇 Δ < −10⁻¹⁰ 时进行局部细分。超过 18 核的父簇以局部 18 近邻无权图做 Leiden，分辨率 1。其余作为一个子群。只有父簇及子群均支持改变才整体迁移；没有恶性模板时保留原身份。每轮同步更新并重新聚类，遇到无变化、重复状态或 30 轮上限即停止。另用中位数替代九个分位数作敏感性分析。该规则为本项目的探索性实现，两侧均使用 RNA，未获得独立的单核 DNA 真值。
+
+![第一轮父簇与局部距离差，以及七轮双向变化](figures/review.png)
+
+**图 e–f**　每点代表一个局部评估单元。未细分时两坐标相同，因而许多点位于对角线。红色为宿主转恶性，蓝色为恶性转宿主。柱图显示每轮移动核数，纵轴在 1 以上为对数刻度。
+
+### 5　当前交付版本
+
+第 7 轮无迁移。与初判相比，1,331 个核转入恶性，其中 OPC 1,241 个、星胶 90 个。324 个核转回宿主，11 个核发生过多次移动。最终 148,581 个恶性候选、65,804 个宿主候选及 8 个平票核。两种分布汇总方式对 161 个核给出不同身份。收敛只描述分组稳定性。
+
+![调整后身份与按核数绘制的环形组成图](figures/adjusted.png)
+
+**图 g**　中央与内圈为调整后身份，中圈为保留的图谱中类，外圈为各中类内的匿名供者构成。弧长按全体核数计算。1,655 个改变身份的核和 8 个平票核不继承原亚型。供者颜色与图 a–b 一致。
+
+## 运行与审阅
+
+[质控和染色体分析](preprocess/README.md) · [图谱抽样](reference/README.md) · [表达复核](annotation/README.md) · [输入、运行和验收](review/README.md) · [双向复核源码](review/review.py)
+
+研究代码以 MIT 许可提供。图谱和第三方软件遵循各自许可。患者矩阵、逐核表、对照数据和队列特异的事件清单不随仓库分发。
